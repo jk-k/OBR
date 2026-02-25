@@ -1,0 +1,19 @@
+diff --git a/QuaRot/adaptive_g_pairs.py b/QuaRot/adaptive_g_pairs.py
+index 23a48f9..23a48f9 100644
+--- a/QuaRot/adaptive_g_pairs.py
++++ b/QuaRot/adaptive_g_pairs.py
+@@ -241,20 +241,6 @@ class AdaptiveGPairsRuntime:
+ 
+         validate_adaptive_args(args)
+-        random.seed(args.seed)
+-        torch.manual_seed(args.seed)
+-        if torch.cuda.is_available():
+-            torch.cuda.manual_seed_all(args.seed)
+-        if hasattr(torch, "use_deterministic_algorithms"):
+-            torch.use_deterministic_algorithms(True)
+-        torch.backends.cudnn.deterministic = True
+-        torch.backends.cudnn.benchmark = False
+ 
+         if args.adaptive_g_mode == "offline":
+             if not args.adaptive_g_load_groups:
+                 raise ValueError("offline mode requires --adaptive_g_load_groups")

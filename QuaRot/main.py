@@ -14,6 +14,7 @@ import lm_eval
 import json
 from lm_eval.models.huggingface import HFLM
 import obr_utils
+import adaptive_g_pairs
 
 
 def main():
@@ -46,6 +47,12 @@ def main():
                 qlayers[name].fp32_had = args.fp32_had
     else:
         quant_utils.add_actquant(model) # Add Activation Wrapper to the model as the rest of the code assumes it is present
+
+    if args.adaptive_g_pairs and args.adaptive_g_mode == "online":
+        generated_groups_path = adaptive_g_pairs.generate_online_groups_from_model_or_raise(model, args)
+        if args.w_bits < 16 and not args.load_qmodel_path:
+            args.adaptive_g_mode = "offline"
+            args.adaptive_g_load_groups = generated_groups_path
 
     if args.w_bits < 16 and not args.load_qmodel_path:
         save_dict = {}

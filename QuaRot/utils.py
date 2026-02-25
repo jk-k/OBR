@@ -6,6 +6,7 @@ import numpy as np
 import os
 from datetime import datetime
 import logging
+import adaptive_g_pairs
 
 
 from accelerate import dispatch_model, infer_auto_device_map
@@ -164,6 +165,76 @@ def parser_gen():
     parser.add_argument('--k_clip_ratio', type=float, default=1.0,
         help='Clip ratio for k-cache quantization. new_max = max * clip_ratio')
 
+    # Adaptive G Pairs Arguments
+    parser.add_argument('--adaptive_g_pairs', action='store_true', default=False,
+                        help='Enable adaptive G pairs (default: False)')
+    parser.add_argument('--adaptive_g_mode', type=str, default='offline', choices=['offline', 'online'],
+                        help='adaptive_g mode (default: offline)')
+    parser.add_argument('--adaptive_g_load_groups', type=str, default=None,
+                        help='Load adaptive G groups JSON path')
+    parser.add_argument('--adaptive_g_save_groups', type=str, default=None,
+                        help='Save adaptive G groups JSON path')
+    parser.add_argument('--adaptive_g_missing_layer_policy', type=str, default='skip', choices=['skip', 'error'],
+                        help='Policy when a selected layer has no groups entry in offline mode: skip->singleton fallback, error->raise')
+    parser.add_argument('--allow_groups_mismatch', action='store_true', default=False,
+                        help='Allow groups mismatch and fallback to baseline (default: False)')
+    parser.add_argument('--adaptive_g_topk', type=int, default=2,
+                        help='Per-row top-k neighbors for pairing')
+    parser.add_argument('--adaptive_g_edge_threshold', type=float, default=0.05,
+                        help='Minimum pair edge score')
+    parser.add_argument('--adaptive_g_token_sample', type=int, default=256,
+                        help='Token sample cap per batch')
+    parser.add_argument('--adaptive_g_max_batches', type=int, default=8,
+                        help='Batch cap for online estimate')
+    parser.add_argument('--adaptive_g_layers', type=str, default='self_attn.q_proj.module,self_attn.k_proj.module',
+                        help='Comma-separated layer whitelist tokens')
+    parser.add_argument('--adaptive_g_max_layers', type=int, default=4096,
+                        help='Maximum matched linear-module entries to process')
+    parser.add_argument('--adaptive_g_max_cout', type=int, default=18192,
+                        help='Maximum allowed layer C_out for adaptive branch')
+    parser.add_argument('--adaptive_g_max_pairs_per_layer', type=int, default=4096,
+                        help='Maximum pairs per layer')
+    parser.add_argument('--adaptive_g_max_json_mb', type=int, default=64,
+                        help='Maximum groups JSON file size in MB')
+    parser.add_argument('--adaptive_g_eps_est', type=float, default=1e-4,
+                        help='G estimate jitter')
+    parser.add_argument('--adaptive_g_eps_mode', type=str, default='trace_scale', choices=['fixed', 'trace_scale'],
+                        help='Cov diagonal stabilization mode for online G estimate')
+    parser.add_argument('--adaptive_g_eps_chol', type=float, default=1e-4,
+                        help='Pair Cholesky jitter')
+    parser.add_argument('--adaptive_g_eps_clip', type=float, default=1e-4,
+                        help='2x2 eig-clip floor')
+    parser.add_argument('--adaptive_g_fallback_norm_ratio', type=float, default=3.0,
+                        help='Pair fallback threshold by norm ratio')
+    parser.add_argument('--adaptive_g_shared_partition', type=str, default='off', choices=['on', 'off'],
+                        help='Pair shared partition mode on|off')
+    parser.add_argument('--adaptive_g_online_fallback', type=str, default='off', choices=['off', 'weight'],
+                        help='Debug fallback when online stats are missing')
+    parser.add_argument('--adaptive_g_calib_data_hash', type=str, default=None,
+                        help='Optional calib data hash for strict meta matching in offline runs')
+    parser.add_argument('--adaptive_g_save_corr_abs', type=str, default=None,
+                        help='Save corr_abs tensors in online mode under this directory (disabled if unset)')
+    parser.add_argument('--adaptive_g_corr_abs_dtype', type=str, default='float16', choices=['float16', 'float32'],
+                        help='Saved corr_abs tensor dtype')
+    parser.add_argument('--adaptive_g_corr_abs_diag_mode', type=str, default='keep_one', choices=['keep_one', 'keep_raw'],
+                        help='Saved corr_abs diagonal mode: keep_one or keep_raw')
+    parser.add_argument('--adaptive_g_corr_abs_subsample', type=int, default=0,
+                        help='Save a random channel submatrix of size N x N; 0 disables subsampling')
+    parser.add_argument('--adaptive_g_corr_abs_strict_io', action='store_true', default=False,
+                        help='Fail-fast on corr_abs save/manifest IO errors')
+    parser.add_argument('--adaptive_g_corr_abs_min_free_gb', type=float, default=0.0,
+                        help='Reject run before online stats if free space (GB) is below this threshold; 0 only logs')
+    parser.add_argument('--adaptive_g_corr_abs_debug_stats', action='store_true', default=False,
+                        help='Log corr_abs min/max/percentiles and NaN/Inf counts before save')
+    parser.add_argument('--adaptive_g_stat_dtype', type=str, default='float32', choices=['float32', 'float64'],
+                        help='Online adaptive stats accumulator dtype for sum/xtx')
+    parser.add_argument('--adaptive_g_qk_common_only', action='store_true', default=False,
+                        help='Use common-only pair solve for q/k layers (no pair whitening)')
+    parser.add_argument('--adaptive_g_qk_common_only_diff_mode', type=str, default='zero', choices=['zero', 'keep'],
+                        help='qk common-only diff handling: zero -> force identical rows, keep -> preserve diff')
+    parser.add_argument('--allow_non_scratch_output', action='store_true', default=False,
+                        help='Allow adaptive groups IO outside SCRATCH')
+
 
     # Save/Load Quantized Model Arguments
     parser.add_argument('--load_qmodel_path', type=str, default=None,
@@ -211,6 +282,8 @@ def parser_gen():
     
     assert args.a_groupsize == args.w_groupsize, 'a_groupsize should be the same as w_groupsize!'
     assert args.k_pre_rope == False, 'Pre-RoPE quantization is not supported yet!'
+    if args.adaptive_g_pairs:
+        adaptive_g_pairs.validate_adaptive_args(args)
 
     if args.model == 'facebook/opt-125m' or args.model == 'facebook/opt-1.3b':
         logging.warning('Warning: OPT-125M/1.3B is only for debugging purposes!!')

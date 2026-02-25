@@ -1,0 +1,40 @@
+diff --git a/adaptive_g_pairs.py b/adaptive_g_pairs.py
+index 0000000..0000000 100644
+--- a/adaptive_g_pairs.py
++++ b/adaptive_g_pairs.py
+@@ -1,3 +1,35 @@
++def _get_model_layers_for_adaptive_g(model):
++    """
++    Return the transformer block list (ModuleList) for different HF model families.
++    LLaMA: model.model.layers
++    OPT:   model.model.decoder.layers  (sometimes model.decoder.layers)
++    """
++    candidates = [
++        ("model.model.layers", ("model", "model", "layers")),
++        ("model.layers", ("model", "layers")),
++        ("model.model.decoder.layers", ("model", "model", "decoder", "layers")),
++        ("model.decoder.layers", ("model", "decoder", "layers")),
++        ("decoder.layers", ("decoder", "layers")),
++    ]
++    for name, chain in candidates:
++        obj = model
++        ok = True
++        for a in chain:
++            if not hasattr(obj, a):
++                ok = False
++                break
++            obj = getattr(obj, a)
++        if ok and obj is not None:
++            return name, obj
++    return None, None
++
+@@ -520,7 +552,12 @@ def generate_online_groups_from_model_or_raise(model, args):
+-    if not hasattr(model, "model") or not hasattr(model.model, "layers"):
+-        raise RuntimeError("online groups generation requires model.model.layers")
++    layers_name, layers = _get_model_layers_for_adaptive_g(model)
++    if layers is None:
++        raise RuntimeError(
++            "online groups generation requires transformer layers; tried: "
++            "model.model.layers, model.layers, model.model.decoder.layers, model.decoder.layers, decoder.layers"
++        )
++    logger.info(f"adaptive_g online: using layers container '{layers_name}'")

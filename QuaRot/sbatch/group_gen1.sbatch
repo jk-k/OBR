@@ -1,0 +1,70 @@
+#!/bin/bash
+#SBATCH --job-name=gen_groups_1
+#SBATCH --time=24:00:00
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=8
+#SBATCH --gres=gpu:1
+#SBATCH --partition=boost_usr_prod
+#SBATCH --qos=boost_qos_lprod
+#SBATCH --account=IscrB_WearUsFM
+#SBATCH --output=/leonardo_scratch/large/userexternal/jzhang03/slurm_logs/%x_%j.out
+#SBATCH --error=/leonardo_scratch/large/userexternal/jzhang03/slurm_logs/%x_%j.err
+
+mkdir -p /leonardo_scratch/large/userexternal/jzhang03/slurm_logs
+mkdir -p /leonardo_scratch/large/userexternal/jzhang03/adaptive_g
+mkdir -p /leonardo_scratch/large/userexternal/jzhang03/tmp
+mkdir -p /leonardo_scratch/large/userexternal/jzhang03/torch_extensions
+
+export HF_HOME=/leonardo_scratch/large/userexternal/jzhang03/hf
+export HF_HUB_CACHE=$HF_HOME/hub
+export HF_DATASETS_CACHE=$HF_HOME/datasets
+export TRANSFORMERS_CACHE=$HF_HOME/transformers
+export TMPDIR=/leonardo_scratch/large/userexternal/jzhang03/tmp
+export TORCH_EXTENSIONS_DIR=/leonardo_scratch/large/userexternal/jzhang03/torch_extensions
+
+export TRANSFORMERS_OFFLINE=1
+export HF_HUB_OFFLINE=1
+export HF_DATASETS_OFFLINE=1
+export HF_HUB_DISABLE_TELEMETRY=1
+
+source /leonardo/home/userexternal/jzhang03/scratch/venvs/obr_py311/bin/activate
+
+cd /leonardo_work/IscrB_WearUsFM/jzhang03/OBR/QuaRot
+
+OUT=/leonardo_scratch/large/userexternal/jzhang03/adaptive_g/groups_1entry.json
+rm -f "$OUT"
+
+srun python3 main.py \
+  --model meta-llama/Llama-2-7b-hf \
+  --rotate \
+  --rotate_mode hadamard \
+  --adaptive_g_pairs \
+  --adaptive_g_mode online \
+  --adaptive_g_save_groups "$OUT" \
+  --seed 0 \
+  --cal_dataset wikitext2 \
+  --adaptive_g_topk 1 \
+  --nsamples 32 \
+  --bsz 1 \
+  --w_bits 16 --a_bits 16 --k_bits 16 --v_bits 16 \
+  --adaptive_g_token_sample 256 \
+  --adaptive_g_max_batches 8 \
+  --adaptive_g_edge_threshold 0.9 \
+  --adaptive_g_eps_chol 0.01 \
+  --adaptive_g_eps_clip 0.1 \
+  --adaptive_g_layers "self_attn.q_proj.module,self_attn.k_proj.module,self_attn.v_proj.module,self_attn.o_proj.module,mlp.gate_proj.module,mlp.down_proj.module,mlp.up_proj.module" \
+  --adaptive_g_max_layers 1
+
+echo "EXIT_CODE=$?"
+ls -lh "$OUT" || true
+
+python3 - << 'PY'
+import json
+p="/leonardo_scratch/large/userexternal/jzhang03/adaptive_g/groups_1entry.json"
+j=json.load(open(p))
+keys=sorted(j.get("layers", {}).keys())
+print("num_layers_entries =", len(keys))
+print("keys =", keys)
+print("meta =", j.get("meta", {}))
+PY
